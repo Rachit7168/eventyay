@@ -141,7 +141,12 @@ def chart_series(rows, key, event=None, start=None, end=None):
     for group in groups:
         if len(group) < 2:
             continue
-        line = 'M ' + ' L '.join(f'{point["x"]} {point["y"]}' for point in group)
+        # Horizontal tangent cubic interpolation, bounded between adjacent
+        # measured values (no overshoot or interpolating across missing days).
+        line = f'M {group[0]["x"]} {group[0]["y"]}'
+        for left, right in zip(group, group[1:]):
+            middle = (float(left['x']) + float(right['x'])) / 2
+            line += f' C {middle:.3f} {left["y"]} {middle:.3f} {right["y"]} {right["x"]} {right["y"]}'
         areas.append(
             {
                 'line': line,
@@ -822,6 +827,15 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
         workflow_step(_('Live Event'), 'play-circle', 'done' if is_past else 'current' if started else 'todo'),
         workflow_step(_('Wrap-up'), 'flag-checkered', 'current' if is_past else 'todo'),
     ]
+    analytics_filters = [('all', _('All'))]
+    if order_overview_url:
+        analytics_filters.extend([('orders', _('Orders')), ('revenue', _('Revenue')), ('products', _('Products'))])
+    if talks_url and analytics.get('distribution_total') is not None:
+        analytics_filters.append(('proposals', _('Proposals')))
+    analytics_filter = request.GET.get('metric', 'all')
+    if analytics_filter not in dict(analytics_filters):
+        analytics_filter = 'all'
+
     return {
         'status': status,
         'status_tone': tone,
@@ -832,8 +846,6 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
         'actions': actions,
         'kpis': kpis,
         'components': cards,
-        'primary_components': [card for card in cards if card['icon'] not in ('check-square-o', 'id-card-o')],
-        'utility_components': [card for card in cards if card['icon'] in ('check-square-o', 'id-card-o')],
         'extra_components': extra_components,
         'milestones': milestones,
         'teams': teams[:6],
@@ -848,6 +860,8 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
         'settings_url': settings_url,
         'analytics': analytics,
         'ranges': RANGES,
+        'analytics_filters': analytics_filters,
+        'analytics_filter': analytics_filter,
         'period': period,
         'orders_url': order_overview_url,
         'talk_analytics_url': talks_url,

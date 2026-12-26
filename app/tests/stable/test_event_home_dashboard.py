@@ -54,6 +54,17 @@ def test_home_uses_shared_dashboard_sections_and_navigation(organizer_client, ev
     assert soup.select_one('.home-event-dashboard')
     assert soup.select_one('.home-component-grid')
     assert soup.select_one('.home-range-filter button[aria-pressed=true]')['value'] == '30'
+    assert soup.select_one('.home-metric-filter button[aria-pressed=true]')['value'] == 'all'
+    assert not soup.select_one('.home-team-label')
+    filtered = organizer_client.get(home_url(event), {'metric': 'revenue', 'range': '7'})
+    filtered_soup = BeautifulSoup(filtered.content, 'html.parser')
+    assert filtered_soup.select_one('.home-metric-filter button[aria-pressed=true]')['value'] == 'revenue'
+    assert filtered_soup.select_one('.home-range-filter button[aria-pressed=true]')['value'] == '7'
+    assert filtered_soup.select_one('.home-range-filter input[name=metric]')['value'] == 'revenue'
+    assert len(filtered_soup.select('.home-analytics-grid .td-analytics-card')) == 1
+    assert filtered_soup.select_one('.home-analytics-green')
+    assert soup.select_one('[data-home-scroll="-1"]')
+    assert soup.select_one('[data-home-scroll="1"]')
     nav_labels = {str(item['label']) for item in response.context['nav_items']}
     assert nav_labels.isdisjoint(
         {
@@ -72,7 +83,7 @@ def test_home_uses_shared_dashboard_sections_and_navigation(organizer_client, ev
     assert {'General', 'Plugins', 'API'} <= {str(item['label']) for item in settings_nav['children']}
     assert not soup.select('[data-lazy-id="attendees-ordered"]')
     # The component header/card is itself the navigation link, not a nested anchor.
-    for card in response.context['home_dashboard']['primary_components']:
+    for card in response.context['home_dashboard']['components']:
         element = soup.select_one(f'.home-component-grid .home-module-{card["icon"]}')
         assert element is not None
         if card['url']:
@@ -327,6 +338,7 @@ def test_home_chart_breaks_nonconsecutive_days():
     assert len(chart['areas']) == 1  # Two consecutive days, plus one isolated observation.
     assert chart['points'][2]['x'] not in chart['areas'][0]['line']
     assert chart['areas'][0]['fill'].endswith('Z')
+    assert ' C ' in chart['areas'][0]['line']
 
 
 @override_settings(SITE_URL='https://testserver')
@@ -340,6 +352,8 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
     if browser is None:
         pytest.skip('Chrome or Chromium is required for the responsive workflow browser test')
 
+    event.plugins = 'socialmedia,teamshifts,exhibition,eventyay.plugins.badges'
+    event.save(update_fields=['plugins'])
     team.can_change_submissions = True
     team.can_video_manage_content = True
     team.save(update_fields=['can_change_submissions', 'can_video_manage_content'])
@@ -376,6 +390,7 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
     assert not talks_soup.select_one('.home-event-dashboard')
 
     stylesheet = Path(__file__).resolve().parents[2] / 'eventyay/static/eventyay-common/css/common_dashboard.css'
+    scroll_script = stylesheet.parents[1] / 'js/home-dashboard-scroll.js'
     for name, timeline, soup in [('home', home_timeline, home_soup), ('talks', talks_timeline, talks_soup)]:
         wrapper = 'home-event-dashboard' if name == 'home' else 'modern-dashboard'
         meta = str(soup.select_one('.home-dashboard-header')) if name == 'home' else ''
@@ -400,7 +415,8 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
             )
         (tmp_path / f'{name}.html').write_text(
             f'<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="{stylesheet.as_uri()}">'
-            f'<div class="{wrapper}"><div class="td-dashboard">{meta}{timeline}{cards}</div></div>',
+            f'<div class="{wrapper}"><div class="td-dashboard">{meta}{timeline}{cards}</div></div>'
+            + (f'<script src="{scroll_script.as_uri()}"></script>' if name == 'home' else ''),
             encoding='utf-8',
         )
     harness = tmp_path / 'index.html'
@@ -475,19 +491,39 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
                 return Math.abs(bounds.width - firstCard.width) <= 1 &&
                     Math.abs(bounds.height - firstCard.height) <= 1;
             });
-            const scrollable = components.scrollWidth > components.clientWidth &&
+            const controls = home.querySelector('.home-component-scroll-controls');
+            const previous = controls.querySelector('[data-home-scroll="-1"]');
+            const next = controls.querySelector('[data-home-scroll="1"]');
+            const initialControls = !controls.hidden && previous.disabled && !next.disabled;
+            const originalMatchMedia = home.defaultView.matchMedia;
+            home.defaultView.matchMedia = () => ({matches: true});
+            next.click();
+            components.dispatchEvent(new home.defaultView.Event('scroll'));
+            const advanced = Math.abs(components.scrollLeft) > 0 && !previous.disabled;
+            components.scrollLeft = components.scrollWidth;
+            components.dispatchEvent(new home.defaultView.Event('scroll'));
+            const reachedEnd = next.disabled;
+            previous.click();
+            components.dispatchEvent(new home.defaultView.Event('scroll'));
+            const movedBack = !next.disabled;
+            home.defaultView.matchMedia = originalMatchMedia;
+            const scrollable = initialControls && advanced && reachedEnd && movedBack &&
+                components.scrollWidth > components.clientWidth &&
                 homeColor(components).overflowX === 'auto' &&
                 cards.some(card => card.tagName === 'A' && card.matches('.home-component-card-link'));
             const wideCards = [...wide.querySelectorAll('.home-component-grid .td-kpi-card')];
             const wideFirst = wideCards[0].getBoundingClientRect();
             const wideGrid = wide.querySelector('.home-component-grid');
-            const wideEqual = wideCards.length === 6 && wideGrid.scrollWidth > wideGrid.clientWidth &&
+            const wideEqual = wideCards.length >= 6 && wideCards.some(c => c.matches(".home-module-check-square-o")) &&
+                wideCards.some(c => c.matches(".home-module-id-card-o")) &&
+                wideGrid.scrollWidth > wideGrid.clientWidth &&
                 wide.defaultView.getComputedStyle(wideGrid).overflowX === 'auto' && wideCards.every(card => {
                 const rect = card.getBoundingClientRect();
                 return Math.abs(rect.width - wideFirst.width) <= 1 && Math.abs(rect.height - wideFirst.height) <= 1;
             });
             const chartWraps = [...home.querySelectorAll('.td-analytics-chart-wrap')];
-            const chartsReadable = chartWraps.length === 2 && chartWraps.every(wrap => {
+            const metricFilter = home.querySelector('.home-metric-filter .td-analytics-scope-btn.is-active');
+            const chartsReadable = metricFilter && chartWraps.length === 2 && chartWraps.every(wrap => {
                 const dates = wrap.querySelector('.home-chart-dates');
                 const details = wrap.querySelector('details');
                 const bounds = wrap.getBoundingClientRect();
