@@ -191,14 +191,19 @@
           <h2 class="td-section-title" id="home-milestones"><i class="fa fa-calendar" aria-hidden="true"></i> {% trans "Upcoming milestones" %}</h2>
         </div>
         <div class="td-activity-table-wrap">
-          <table class="td-stats-table">
+          <table class="td-stats-table home-overview-table">
+            <thead><tr><th scope="col">{% trans "Date" %}</th><th scope="col">{% trans "Milestone" %}</th><th scope="col">{% trans "Status" %}</th></tr></thead>
             <tbody>
               {% for milestone in home_dashboard.milestones %}
                 <tr{% if milestone.past %} class="text-muted"{% endif %}>
-                  <td>{{ milestone.date|date:"SHORT_DATE_FORMAT" }}</td>
+                  <td class="home-milestone-date">{{ milestone.date|date:"j M Y" }}</td>
                   <td>{% if milestone.url %}<a href="{{ milestone.url }}">{{ milestone.label }}</a>{% else %}{{ milestone.label }}{% endif %}</td>
-                  <td class="td-st-count">
-                    {% if milestone.past %}<span class="label label-default">{% trans "Completed" %}</span>{% else %}<span class="label label-info">{% trans "Upcoming" %}</span>{% endif %}
+                  <td>
+                    {% if milestone.past %}
+                      <span class="home-milestone-status home-milestone-past"><i class="fa fa-clock-o" aria-hidden="true"></i> {% trans "Past" %}</span>
+                    {% else %}
+                      <span class="home-milestone-status home-milestone-upcoming"><i class="fa fa-calendar-check-o" aria-hidden="true"></i> {% trans "Upcoming" %}</span>
+                    {% endif %}
                   </td>
                 </tr>
               {% endfor %}
@@ -212,10 +217,27 @@
           <h2 class="td-section-title" id="home-teams"><i class="fa fa-users" aria-hidden="true"></i> {% trans "Organizer and teams" %}</h2>
         </div>
         <div class="home-organizer"><span class="home-organizer-avatar" aria-hidden="true">{{ request.organizer.name|first|upper }}</span><div><small>{% trans "Organized by" %}</small><br><strong>{{ request.organizer }}</strong></div></div>
-        <p class="home-team-label">{% trans "Teams" %}</p>
-        {% for name in home_dashboard.teams %}<span class="label label-default">{{ name }}</span> {% empty %}<p class="text-muted">{% trans "No teams to display." %}</p>{% endfor %}
-        {% if home_dashboard.more_teams %}<span class="label label-info">+{{ home_dashboard.more_teams }} {% trans "more" %}</span>{% endif %}
-        {% if home_dashboard.teams_url %}<p><a href="{{ home_dashboard.teams_url }}" class="td-view-all-link">{% trans "Manage teams & roles" %}</a></p>{% endif %}
+        <div class="home-team-heading">
+          <p class="home-team-label">{% trans "Teams" %}</p>
+          {% if home_dashboard.teams_url %}<a href="{{ home_dashboard.teams_url }}" class="td-view-all-link">{% trans "Manage teams & roles" %} <span aria-hidden="true">›</span></a>{% endif %}
+        </div>
+        {% if home_dashboard.team_rows %}
+          <div class="td-activity-table-wrap">
+            <table class="td-stats-table home-overview-table home-teams-table">
+              <thead><tr><th scope="col">{% trans "Team" %}</th><th scope="col">{% trans "Event access" %}</th>{% if home_dashboard.show_team_members %}<th scope="col" class="td-st-count">{% trans "Members" %}</th>{% endif %}</tr></thead>
+              <tbody>
+                {% for team in home_dashboard.team_rows %}
+                  <tr>
+                    <th scope="row"><span class="home-team-icon"><i class="fa fa-users" aria-hidden="true"></i></span> {{ team.name }}</th>
+                    <td>{% if team.all_events %}<span class="home-team-access home-team-all">{% trans "All events" %}</span>{% else %}<span class="home-team-access">{% trans "Selected events" %}</span>{% endif %}</td>
+                    {% if home_dashboard.show_team_members %}<td class="td-st-count">{{ team.member_count }}</td>{% endif %}
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% if home_dashboard.more_teams %}<p class="home-teams-more text-muted">+{{ home_dashboard.more_teams }} {% trans "more teams" %}</p>{% endif %}
+        {% else %}<p class="text-muted">{% trans "No teams to display." %}</p>{% endif %}
       </section>
     </div>
 
@@ -228,7 +250,7 @@
       {% if logs %}
         <div class="td-activity-table-wrap">
           <table class="td-activity-table">
-            <thead><tr><th>{% trans "When" %}</th><th>{% trans "Actor" %}</th><th>{% trans "Category" %}</th><th>{% trans "Reference" %}</th><th>{% trans "Message" %}</th></tr></thead>
+            <thead><tr><th>{% trans "When" %}</th><th>{% trans "User" %}</th><th>{% trans "Component" %}</th><th>{% trans "Reference" %}</th><th>{% trans "Message" %}</th></tr></thead>
             <tbody>
               {% for log in logs %}
                 <tr>

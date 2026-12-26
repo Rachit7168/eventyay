@@ -111,36 +111,46 @@ def shop_status(event, selected, current):
 
 
 def chart_series(rows, key, event=None, start=None, end=None):
-    """Build a date-scaled bar chart using only recorded days, never filling gaps."""
+    """Build an area series over consecutive recorded days, never filling gaps."""
     values = [(row['day'], row[key]) for row in rows if row['day'] and row[key] is not None]
     if not values:
-        return {'bars': [], 'values': [], 'total': currency(Decimal('0'), event) if event else 0}
+        return {'points': [], 'areas': [], 'values': [], 'total': currency(Decimal('0'), event) if event else 0}
     first = min(start, values[0][0]) if start else values[0][0]
     last = max(end, values[-1][0]) if end else values[-1][0]
     span = max((last - first).days, 1)
     lo = min(0, *(v for _, v in values))
     hi = max(1, *(v for _, v in values))
-    bars = []
-    bar_width = min(14, 0.72 * 280 / span)
     zero_y = 90 - 80 * float((0 - lo) / (hi - lo))
+    points, groups = [], []
+    previous = None
     for day, value in values:
+        if previous is None or (day - previous).days != 1:
+            groups.append([])
         x = 10 + 280 * (day - first).days / span
         y = 90 - 80 * float((value - lo) / (hi - lo))
-        bars.append(
+        point = {
+            'x': f'{x:.3f}',
+            'y': f'{y:.3f}',
+            'day': day,
+            'value': currency(value, event) if event else value,
+        }
+        points.append(point)
+        groups[-1].append(point)
+        previous = day
+    areas = []
+    for group in groups:
+        if len(group) < 2:
+            continue
+        line = 'M ' + ' L '.join(f'{point["x"]} {point["y"]}' for point in group)
+        areas.append(
             {
-                'x': f'{x - bar_width / 2:.3f}',
-                'y': f'{min(y, zero_y):.3f}',
-                'height': f'{abs(y - zero_y):.3f}',
-                'width': f'{bar_width:.3f}',
-                'day': day,
-                'value': currency(value, event) if event else value,
-                'zero': value == 0,
-                'point_x': f'{x:.3f}',
-                'point_y': f'{zero_y:.3f}',
+                'line': line,
+                'fill': f'{line} L {group[-1]["x"]} {zero_y:.3f} L {group[0]["x"]} {zero_y:.3f} Z',
             }
         )
     return {
-        'bars': bars,
+        'points': points,
+        'areas': areas,
         'zero_y': f'{zero_y:.3f}',
         'axis_low': currency(lo, event) if event else lo,
         'axis_high': currency(hi, event) if event else hi,
@@ -732,7 +742,16 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
             )
         )
         visible_teams = event.teams.all() if can_manage_teams else event.teams.filter(members=user)
-        teams = list(visible_teams.order_by('name').values_list('name', flat=True)[:7])
+        visible_teams = visible_teams.order_by('name')
+        if can_manage_teams:
+            team_rows = list(
+                visible_teams.annotate(member_count=Count('members', distinct=True)).values(
+                    'name', 'all_events', 'member_count'
+                )[:7]
+            )
+        else:
+            team_rows = list(visible_teams.values('name', 'all_events')[:7])
+        teams = [row['name'] for row in team_rows]
 
         milestones = [
             {
@@ -818,6 +837,8 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
         'extra_components': extra_components,
         'milestones': milestones,
         'teams': teams[:6],
+        'team_rows': team_rows[:6],
+        'show_team_members': can_manage_teams,
         'more_teams': max(0, visible_teams.count() - 6) if len(teams) > 6 else 0,
         'teams_url': reverse('eventyay_common:organizer.teams', kwargs={'organizer': event.organizer.slug})
         + '?section=permissions'

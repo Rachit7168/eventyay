@@ -189,6 +189,12 @@ def test_home_scopes_metrics_to_event_and_limit_team_badges(organizer_client, ev
     summary = response.context['home_dashboard']
     assert len(summary['teams']) == 6
     assert summary['more_teams'] == 3
+    assert summary['show_team_members']
+    assert len(summary['team_rows']) == 6
+    assert all(row['member_count'] == 0 for row in summary['team_rows'])
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert len(soup.select('.home-teams-table tbody tr')) == 6
+    assert soup.select_one('.home-milestone-status')
     assert 'Unrelated ticket' not in response.content.decode()
     assert kpis(response)['Attendees ordered'] == 0
 
@@ -267,6 +273,9 @@ def test_ticket_settings_without_order_access_cannot_see_order_totals(client, us
     client.force_login(user)
     response = client.get(home_url(event))
     assert response.status_code == 200
+    summary = response.context['home_dashboard']
+    assert not summary['show_team_members']
+    assert all('member_count' not in row for row in summary['team_rows'])
     assert 'Attendees ordered' not in kpis(response)
     assert 'Revenue' not in kpis(response)
     assert 'orders_trend' not in response.context['home_dashboard']['analytics']
@@ -313,10 +322,11 @@ def test_home_chart_breaks_nonconsecutive_days():
     assert chart['last'] == date(2026, 12, 10)
     assert chart['total'] == 15
     assert chart['values'] == [(row['day'], row['value']) for row in rows]
-    assert [(bar['day'], bar['value']) for bar in chart['bars']] == chart['values']
-    assert len(chart['bars']) == 3  # No fabricated bars for missing days.
-    assert float(chart['bars'][2]['x']) - float(chart['bars'][1]['x']) > 4 * float(chart['bars'][1]['width'])
-    assert all(float(bar['height']) > 0 and float(bar['width']) > 0 for bar in chart['bars'])
+    assert [(point['day'], point['value']) for point in chart['points']] == chart['values']
+    assert len(chart['points']) == 3  # No fabricated points on missing calendar days.
+    assert len(chart['areas']) == 1  # Two consecutive days, plus one isolated observation.
+    assert chart['points'][2]['x'] not in chart['areas'][0]['line']
+    assert chart['areas'][0]['fill'].endswith('Z')
 
 
 @override_settings(SITE_URL='https://testserver')
@@ -331,7 +341,8 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
         pytest.skip('Chrome or Chromium is required for the responsive workflow browser test')
 
     team.can_change_submissions = True
-    team.save(update_fields=['can_change_submissions'])
+    team.can_video_manage_content = True
+    team.save(update_fields=['can_change_submissions', 'can_video_manage_content'])
     event.settings.set('create_for', 'all')
     with scope(event=event, organizer=event.organizer):
         Submission.objects.create(
@@ -341,13 +352,14 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
             state=SubmissionStates.ACCEPTED,
         )
         product = Product.objects.create(event=event, name='Admission', default_price=Decimal('20'), admission=True)
-        for status in (Order.STATUS_PENDING, Order.STATUS_PAID):
+        for i, status in enumerate((Order.STATUS_PENDING, Order.STATUS_PAID, Order.STATUS_PAID)):
             order = Order.objects.create(
                 event=event,
                 email='preview@example.org',
                 total=Decimal('20'),
                 status=status,
                 require_approval=status == Order.STATUS_PENDING,
+                datetime=now() - timedelta(days=2 - i),
                 expires=now() + timedelta(days=1),
             )
             OrderPosition.objects.create(order=order, product=product, price=Decimal('20'), positionid=1)
@@ -468,7 +480,9 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
                 cards.some(card => card.tagName === 'A' && card.matches('.home-component-card-link'));
             const wideCards = [...wide.querySelectorAll('.home-component-grid .td-kpi-card')];
             const wideFirst = wideCards[0].getBoundingClientRect();
-            const wideEqual = wideCards.every(card => {
+            const wideGrid = wide.querySelector('.home-component-grid');
+            const wideEqual = wideCards.length === 6 && wideGrid.scrollWidth > wideGrid.clientWidth &&
+                wide.defaultView.getComputedStyle(wideGrid).overflowX === 'auto' && wideCards.every(card => {
                 const rect = card.getBoundingClientRect();
                 return Math.abs(rect.width - wideFirst.width) <= 1 && Math.abs(rect.height - wideFirst.height) <= 1;
             });
@@ -477,16 +491,24 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
                 const dates = wrap.querySelector('.home-chart-dates');
                 const details = wrap.querySelector('details');
                 const bounds = wrap.getBoundingClientRect();
-                return dates && details && wrap.querySelector('.home-daily-chart rect') &&
+                return dates && details && wrap.querySelector('.home-daily-chart path') &&
                     details.getBoundingClientRect().bottom <= bounds.bottom &&
                     dates.getBoundingClientRect().bottom <= bounds.bottom &&
                     homeColor(wrap).overflow === 'visible';
             });
             const statusPills = [...home.querySelectorAll('.home-status-pill')];
+            const filters = home.querySelector('.home-range-filter .td-analytics-global-filter');
+            const activeFilter = filters && filters.querySelector('.td-analytics-scope-btn.is-active');
+            const milestone = home.querySelector('.home-milestone-status');
+            const analyticsHeader = home.querySelector('.home-analytics-grid .td-analytics-card-header');
+            const sharedFilterAndTable = activeFilter && activeFilter.getAttribute('aria-pressed') === 'true' &&
+                milestone && parseFloat(homeColor(milestone).fontSize) >= 12 &&
+                analyticsHeader && homeColor(analyticsHeader).borderTopWidth === '0px';
             const readableStatus = statusPills.length === 2 &&
                 statusPills.every(pill => parseFloat(homeColor(pill).fontSize) >= 13);
             document.body.textContent = readable && severityMatches && paletteVisible && boxed && sharedHeader &&
                 actionShape && equalCards && wideEqual && scrollable && readableStatus && chartsReadable &&
+                sharedFilterAndTable &&
                 copyFits &&
                 homeStyle.display === 'grid' &&
                 homeStyle.gridTemplateColumns.split(' ').length === 3 && talksCompact
